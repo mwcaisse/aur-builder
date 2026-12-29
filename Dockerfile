@@ -29,9 +29,7 @@ Include = /etc/pacman.d/mirrorlist \n\
 RUN pacman -Syyu --noconfirm
 RUN pacman -S --noconfirm pacman-contrib
 
-# Download and rank a mirror list by speed
-# TODO: If we build this on github, we are optimizing the mirrors for github servers, not where this will be used / downloaded
-#   Should address a way to get better mirrorlist to more localize it
+# Rank the default mirrors by speed. The host can override this list at runtime with image.mirrorlist_path.
 RUN curl -s "https://archlinux.org/mirrorlist/?country=US&protocol=http&protocol=https&ip_version=4&use_mirror_status=on" \
  |  sed -e 's/^#Server/Server/' -e '/^#/d'  \
  | rankmirrors -n 5 - > /etc/pacman.d/mirrorlist

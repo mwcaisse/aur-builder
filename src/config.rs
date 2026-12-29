@@ -60,6 +60,7 @@ pub struct Image {
     pub tag: NonEmptyString,
     #[serde(default = "default_image_always_pull")]
     pub always_pull: bool,
+    pub mirrorlist_path: Option<NonEmptyString>,
 }
 
 impl Default for Image {
@@ -68,6 +69,7 @@ impl Default for Image {
             name: default_image_name(),
             tag: default_image_tag(),
             always_pull: default_image_always_pull(),
+            mirrorlist_path: None,
         }
     }
 }
@@ -133,6 +135,7 @@ name = "ghcr.io/mwcaisse/aur-builder-dev"
 # name = "aur-builder-rust"
 tag = "8013968ba2cdadf3a787bc73eae3935e9350e968"
 always_pull = true
+mirrorlist_path = "/etc/pacman.d/mirrorlist"
 
 [repository]
 name = "mitchell-aur"
@@ -161,6 +164,10 @@ public_key_path = "etc/aur-builder/resources/tests/FD65E82A5CA3DA76E8ECA4977F498
             "8013968ba2cdadf3a787bc73eae3935e9350e968"
         );
         assert_eq!(config.image.always_pull, true);
+        assert_eq!(
+            config.image.mirrorlist_path.unwrap().as_str(),
+            "/etc/pacman.d/mirrorlist"
+        );
 
         assert_eq!(config.repository.name.as_str(), "mitchell-aur");
         assert_eq!(
@@ -211,12 +218,22 @@ public_key_path = "etc/aur-builder/resources/tests/FD65E82A5CA3DA76E8ECA4977F498
         assert_eq!(config.image.name, default_image_name());
         assert_eq!(config.image.tag, default_image_tag());
         assert_eq!(config.image.always_pull, default_image_always_pull());
+        assert!(config.image.mirrorlist_path.is_none());
 
         assert_eq!(config.signing.enabled, false);
         assert!(config.signing.key_path.is_none());
         assert!(config.signing.public_key_path.is_none());
 
         assert_eq!(config.additional_trusted_keys.len(), 0);
+    }
+
+    #[test]
+    fn test_image_mirrorlist_path_is_optional_but_cannot_be_empty() {
+        let config = read_config_from_str(&format!("{MINIMAL_CONFIG}\n[image]\ntag = 'local'"));
+        assert!(config.image.mirrorlist_path.is_none());
+
+        let empty_path = format!("{MINIMAL_CONFIG}\n[image]\nmirrorlist_path = ''");
+        assert!(toml::from_str::<Config>(&empty_path).is_err());
     }
 
     const MINIMAL_CONFIG_EMPTY_STRINGS: &str = r#"
