@@ -229,12 +229,43 @@ fn create_docker_image_config(
         additional_trusted_keys: config.additional_trusted_keys.clone(),
     }
 }
+
+fn add_mirrorlist_mount(command: &mut Command, path: &str) -> io::Result<()> {
+    let path = std::path::absolute(path)?;
+    if !path.metadata()?.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected a regular file",
+        ));
+    }
+    let source = path
+        .to_str()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "path is not valid UTF-8"))?;
+
+    // Docker parses --mount as CSV. Quote the entire source field, including "source=".
+    let source = source.replace('"', "\"\"");
+    command.arg("--mount").arg(format!(
+        r#"type=bind,"source={source}",destination=/etc/pacman.d/mirrorlist,readonly"#
+    ));
+    Ok(())
+}
+
 fn run_docker_image(config: &Config, aur_builder_command: &[&str]) -> ExitStatus {
     let docker_image = format!(
         "{}:{}",
         config.image.name.as_str(),
         config.image.tag.as_str()
     );
+
+    let mut update_command = Command::new("docker");
+    update_command.arg("run");
+    if let Some(path) = &config.image.mirrorlist_path {
+        let path = path.as_str();
+        add_mirrorlist_mount(&mut update_command, path).unwrap_or_else(|err| {
+            eprintln!("Invalid image.mirrorlist_path '{path}': {err}");
+            std::process::exit(1);
+        });
+    }
 
     // if we are configured to always pull, pull the image before we run it
     if config.image.always_pull {
@@ -248,13 +279,10 @@ fn run_docker_image(config: &Config, aur_builder_command: &[&str]) -> ExitStatus
     }
 
     // Now we shall run the docker image itself
-    let mut update_command = Command::new("docker");
-
     const REPO_MOUNT_PATH: &str = "/repo";
     const SIGNING_KEY_MOUNT_PATH: &str = "/aur-builder-keys/signing.key";
     const SIGNING_PUBLIC_KEY_MOUNT_PATH: &str = "/aur-builder-keys/signing.pub";
 
-    update_command.arg("run");
     add_mount_arg(
         &mut update_command,
         &config.repository.path.as_str(),
@@ -381,4 +409,42 @@ fn validate_package_checksum(package: &Package, repo_directory: &str) -> bool {
     let hash = sha256_hash_file(&package_file_path);
 
     hash.eq_ignore_ascii_case(&package.sha_256_checksum)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_mirrorlist_is_mounted_read_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mirrors, local");
+        std::fs::write(&path, "Server = https://example.org/$repo/os/$arch\n").unwrap();
+        let mut command = Command::new("docker");
+
+        add_mirrorlist_mount(&mut command, path.to_str().unwrap()).unwrap();
+
+        let mount = format!(
+            r#"type=bind,"source={}",destination=/etc/pacman.d/mirrorlist,readonly"#,
+            path.display()
+        );
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            ["--mount", mount.as_str()]
+        );
+    }
+
+    #[test]
+    fn test_mirrorlist_must_be_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut command = Command::new("docker");
+        for (path, kind) in [
+            (dir.path().to_owned(), io::ErrorKind::InvalidInput),
+            (dir.path().join("missing"), io::ErrorKind::NotFound),
+        ] {
+            let error = add_mirrorlist_mount(&mut command, path.to_str().unwrap()).unwrap_err();
+            assert_eq!(error.kind(), kind);
+        }
+        assert!(command.get_args().next().is_none());
+    }
 }
